@@ -1,0 +1,57 @@
+/* Keep this file small — stock cosmo/darkly does the work. */
+
+/* Pull the navbar off the screen edges so the title and links sit near center. */
+.navbar > .navbar-container {
+  max-width: 52rem;
+  margin-inline: auto;
+}
+
+/* cosmo ships 0.5rem of navbar padding and darkly 1rem, so the band jumped
+   height on toggle. Pin one value for both themes. */
+.navbar {
+  --bs-navbar-padding-y: 0.75rem;
+}
+
+/* Sun/moon in place of Quarto's default on/off switch glyph. The stock rules
+   paint an SVG via background-image at the same specificity as this one, so
+   !important is what actually removes the switch rather than stacking on it.
+   The emoji sits inside the existing <a>, so it stays clickable. */
+.navbar .quarto-color-scheme-toggle .bi::before {
+  background: none !important;
+  content: "🌙";
+  font-family: "Apple Color Emoji", "Segoe UI Emoji", sans-serif;
+  font-size: 1rem;
+  line-height: 1;
+  width: auto;
+  height: auto;
+}
+
+.navbar .quarto-color-scheme-toggle.alternate .bi::before {
+  content: "☀️";
+}
+
+/* Just the name is red — the span comes from navbar.title in _quarto.yml.
+   Two values because darkly's navbar is dark blue and a red dark enough to
+   read on cosmo's light bar disappears against it. */
+.quarto-light .navbar .brand-name {
+  color: #c0392b;
+}
+
+.quarto-dark .navbar .brand-name {
+  color: #ff7b72;
+}
+
+/* Give long-form prose a comfortable measure. */
+main {
+  max-width: 46rem;
+}
+
+/* Figures read as figures, not as inline decoration. */
+figure img {
+  border-radius: 4px;
+}
+
+figcaption {
+  font-size: 0.875rem;
+  opacity: 0.75;
+}

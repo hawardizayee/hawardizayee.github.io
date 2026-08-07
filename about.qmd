@@ -1,0 +1,22 @@
+---
+title: "About"
+about:
+  template: trestles
+  image: profile.jpg
+  links:
+    - icon: github
+      text: GitHub
+      href: https://github.com/hawardizayee
+    - icon: envelope
+      text: Email
+      href: mailto:hawardizayee@gmail.com
+---
+
+I'm Hawar. I work on self-supervised representation learning — mostly joint-embedding
+predictive architectures (JEPA), world models, and the question of what stops these
+objectives from collapsing.
+
+This site is where I write up what I read and what I reproduce. Every post comes with a
+companion repo containing the experiment code, so the claims are checkable.
+
+<!-- TODO: add Google Scholar, X, and CV links once those exist. -->

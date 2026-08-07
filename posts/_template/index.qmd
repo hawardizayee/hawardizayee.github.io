@@ -1,0 +1,55 @@
+---
+title: "Post Title"
+description: "One sentence: what was reproduced, from which repo or paper."
+date: 2026-01-01
+categories: [jepa, self-supervised]
+# image: collapse-curves.png   # thumbnail for the listing; must exist in this folder
+# code-repo: "https://github.com/hawardizayee/<post-repo>"
+draft: true
+---
+
+<!--
+HOW TO USE THIS TEMPLATE
+
+  cp -r posts/_template posts/2026-08-31-jepa-collapse
+
+Then: fill the frontmatter, drop figures in the same folder, delete `draft: true`,
+and fix the revision-history link at the bottom to point at the new folder.
+
+Rules that are load-bearing:
+  - Training code NEVER runs at render time. Run it on RunPod, commit the outputs.
+  - Use ```python (non-executing) for displayed code. Use ```{python} only for cheap
+    plotting from a committed CSV.
+  - Never silently edit a published post — add a dated callout saying what changed.
+-->
+
+Opening paragraph. State the claim the post argues and why it matters.
+
+## Setup
+
+The objective is a distance in embedding space, $\|f(x) - g(y)\|^2$, which is minimized by
+the constant map — hence the need for a variance term:
+
+$$
+\mathcal{L}_{\text{var}} = \frac{1}{d}\sum_{j=1}^{d} \max\left(0,\ \gamma - \sqrt{\operatorname{Var}(z_j) + \epsilon}\right)
+$$
+
+## Walking the code
+
+```python
+z = encoder(x)      # <1>
+loss = vicreg(z)    # <2>
+```
+1. Encode the view.
+2. Variance-covariance regularization.
+
+## Results
+
+<!-- ![Variance collapses to zero within 200 steps once the hinge term is removed.](collapse-curves.png) -->
+
+Every caption states the claim the figure supports, not just what it depicts.
+
+---
+
+*Corrections and revisions to this post are visible in its
+[full git history](https://github.com/hawardizayee/hawardizayee.github.io/commits/main/posts/_template/index.qmd).*

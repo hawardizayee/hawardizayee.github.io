@@ -1,0 +1,12 @@
+.claude/
+
+/.quarto/
+**/*.quarto_ipynb
+
+# Rendered site — published to the gh-pages branch, not tracked on main.
+/_site/
+
+# NOTE: _freeze/ is intentionally NOT ignored. It caches executed cells so
+# builds never re-run experiment code.
+
+.DS_Store
