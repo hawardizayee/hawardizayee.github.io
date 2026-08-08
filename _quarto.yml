@@ -33,6 +33,35 @@ format:
     code-overflow: wrap
     html-math-method: katex
     reading-time: true
+    # Two jobs. First, put the navbar on Quarto's own page grid so the brand
+    # lines up with the listing date; borrowing the class keeps it correct
+    # across Quarto's grid variants and breakpoints. Second, gather the links,
+    # search box and theme toggle into one element: Quarto spaces those three
+    # with flex `order` and auto margins, which a grid ignores, so as loose grid
+    # items they land on top of each other. Search is bound by element reference
+    # in quarto-search.js (a listener registered in <head>, so it has already
+    # run by now), so re-parenting it here is safe.
+    include-after-body:
+      text: |
+        <script>
+          document.addEventListener("DOMContentLoaded", function () {
+            var c = document.querySelector(".navbar > .navbar-container");
+            if (!c) return;
+            c.classList.add("page-columns");
+
+            var parts = [
+              c.querySelector(".navbar-collapse"),
+              c.querySelector("#quarto-search"),
+              c.querySelector(".quarto-navbar-tools"),
+            ].filter(Boolean);
+            if (parts.length) {
+              var group = document.createElement("div");
+              group.className = "navbar-utilities";
+              c.appendChild(group);
+              parts.forEach(function (el) { group.appendChild(el); });
+            }
+          });
+        </script>
 
 bibliography: references.bib
 csl: https://www.zotero.org/styles/apa

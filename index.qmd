@@ -4,5 +4,6 @@ listing:
   sort: "date desc"
   type: default
   feed: true
-  fields: [image, date, title, description, reading-time]
+  date-format: "MMM D, YYYY"
+  fields: [date, title, description]
 ---

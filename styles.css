@@ -1,9 +1,61 @@
 /* Keep this file small — stock cosmo/darkly does the work. */
 
-/* Pull the navbar off the screen edges so the title and links sit near center. */
-.navbar > .navbar-container {
-  max-width: 52rem;
-  margin-inline: auto;
+/* Navbar sits on the page grid (class added by the script in _quarto.yml).
+   Bootstrap's .navbar > .container-fluid rule sets display:flex at a higher
+   specificity, so grid has to be re-asserted here, and its gutter padding
+   dropped so the columns line up with the content below. */
+@media (min-width: 992px) {
+  .navbar > .navbar-container.page-columns {
+    display: grid;
+    align-items: center;
+    padding-left: 0;
+    padding-right: 0;
+  }
+
+  /* Every direct child must be placed explicitly — an unplaced grid item
+     auto-flows into a new row, which stacks the search and tool icons. */
+  .navbar > .navbar-container.page-columns > * {
+    grid-column: body-content-start / body-content-end;
+    grid-row: 1;
+  }
+
+  /* Brand at the body column's left edge — same line as the listing date. */
+  .navbar > .navbar-container.page-columns > .navbar-brand-container {
+    justify-self: start;
+    margin: 0;
+  }
+
+  /* Links, magnifier and moon travel together, ending at the column's right
+     edge — stock Quarto placement, just tied to the grid. */
+  .navbar > .navbar-container.page-columns > .navbar-utilities {
+    display: flex;
+    align-items: center;
+    justify-self: end;
+    gap: 0.25rem;
+    margin: 0;
+  }
+
+  /* Quarto's flex order (search 999, tools 900) carries into the wrapper and
+     would put the moon in the middle. Restate it; the id in Quarto's selector
+     is why these have to be this specific. */
+  .navbar > .navbar-container.page-columns > .navbar-utilities > .navbar-collapse {
+    order: 0;
+    flex-wrap: nowrap;
+  }
+
+  .navbar > .navbar-container.page-columns > .navbar-utilities > #quarto-search {
+    order: 1;
+  }
+
+  .navbar > .navbar-container.page-columns > .navbar-utilities > .quarto-navbar-tools {
+    order: 2;
+  }
+}
+
+/* Below the breakpoint the wrapper steps out of the way, so the collapsed
+   navbar — burger, drop-down menu, tools — behaves exactly as Quarto built it. */
+.navbar .navbar-utilities {
+  display: contents;
 }
 
 /* cosmo ships 0.5rem of navbar padding and darkly 1rem, so the band jumped
@@ -41,9 +93,27 @@
   color: #ff7b72;
 }
 
-/* Give long-form prose a comfortable measure. */
-main {
-  max-width: 46rem;
+/* Layout is Quarto's stock two-column card — date left, title and blurb right.
+   Only the type is toned down here. */
+.quarto-listing-default .listing-date {
+  font-size: 0.85rem;
+  opacity: 0.6;
+}
+
+.quarto-listing-default .listing-title {
+  font-size: 1.25rem;
+  font-weight: 400;
+  margin: 0.15rem 0;
+}
+
+/* Post titles carry the theme's link color so they read as clickable and match
+   every other link on the site. */
+.quarto-listing-default .listing-title a {
+  color: var(--bs-link-color);
+}
+
+.quarto-listing-default .listing-description p {
+  margin: 0;
 }
 
 /* Figures read as figures, not as inline decoration. */
