@@ -1,5 +1,5 @@
 ---
-title: "eb_image_jepa"
+title: "JEA (Joint Embedding Architecture)"
 date: 2026-08-07
 # image: <figure>.png          # thumbnail, once a figure exists
 # code-repo: "https://github.com/hawardizayee/<post-repo>"
@@ -9,7 +9,47 @@ date: 2026-08-07
 
 ![](image.png)
 
+# Dataset
+
+The well-known CIFAR-10 dataset, 50,000 samples for training and 10,000 for validation.
+The validation split is used only for the downstream task — it never enters the
+self-supervised objective.
+
+## Data Augmentation
+
+Each sample is transformed into two views, $x_1$ and $x_2$. Both are drawn from the same
+pipeline, so there is no asymmetry between the two transformations.
+
+![](input_data_transformation.png)
+
+The pipeline, in order:
+
+```python
+import torchvision.transforms as T
+
+transform = T.Compose(
+    [
+        T.RandomResizedCrop(size=32, scale=(0.2, 1.0)),
+        T.RandomApply(
+            [T.ColorJitter(brightness=0.4, contrast=0.4, saturation=0.2, hue=0.1)],
+            p=0.8,
+        ),
+        T.RandomGrayscale(p=0.2),
+        T.RandomSolarize(p=0.1, threshold=128),
+        T.RandomHorizontalFlip(p=0.5),
+        T.ToTensor(),
+        T.Normalize((0.4914, 0.4822, 0.4465), (0.2023, 0.1994, 0.2010)),
+    ]
+)
+```
+
+The repo implements these as individual wrapper classes rather than composing torchvision's
+random transforms; this is the equivalent stack
+([`dataset.py`](https://github.com/Hawar-Dzaee/eb_jepa/blob/357ba65ac9219650b0b55c2a64dd697d98c6d681/examples/image_jepa/dataset.py#L70-L86)).
+
+[HAWAR: one line on what stands out about this augmentation stack — it's SimCLR's, minus
+Gaussian blur, at a resolution where a 0.2-scale crop is a 14×14 patch.]
+
 ---
 
-*Corrections and revisions to this post are visible in its
-[full git history](https://github.com/hawardizayee/hawardizayee.github.io/commits/main/posts/2026-08-07-eb-image-jepa/index.qmd).*
+(SSL) Dark Matter of Intelligence
