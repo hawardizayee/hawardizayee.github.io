@@ -1,13 +1,13 @@
 ---
 title: "eb_image_jepa"
-description: "Training machines without labels, by comparison."
 date: 2026-08-07
-categories: [jepa, self-supervised]
 # image: <figure>.png          # thumbnail, once a figure exists
 # code-repo: "https://github.com/hawardizayee/<post-repo>"
 ---
 
-Opening paragraph — state the claim this post argues and why it matters.
+## Overview
+
+![](image.png)
 
 ---
 
