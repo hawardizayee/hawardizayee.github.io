@@ -1,0 +1,23 @@
+<!doctype html><html><body style="margin:0;background:#444">
+<pre id="out">…</pre>
+<script>
+try { localStorage.setItem("quarto-color-scheme", "alternate"); } catch(e) {}
+const res = {};
+function frame(id, sel, pad, h){
+  const f = document.createElement("iframe");
+  f.id = id; f.src = "posts/2026-08-07-eb-image-jepa/index.html";
+  f.style.cssText = `width:780px;height:${h}px;border:0;margin:8px`;
+  document.body.appendChild(f);
+  f.addEventListener("load", () => setTimeout(() => {
+    try {
+      const w = f.contentWindow, d = f.contentDocument, el = d.querySelector(sel);
+      if (el) w.scrollTo(0, el.getBoundingClientRect().top + w.scrollY - pad);
+      const cs = x => x ? w.getComputedStyle(x) : null;
+      res[id] = `dark=${d.body.classList.contains("quarto-dark")} bodyBg=${cs(d.body).backgroundColor} text=${cs(d.querySelector("#overview p")).color} fail=${cs(d.querySelector(".fail"))?.color} caption=${cs(d.querySelector("figcaption"))?.color} label=${cs(d.querySelector(".float-label"))?.color}`;
+    } catch(e) { res[id] = "ERROR " + e; }
+    document.getElementById("out").textContent = Object.entries(res).map(([k,v]) => "RESULT " + k + " " + v).join("\n");
+  }, 2500));
+}
+frame("table", "#tbl-ablation", 20, 560);
+frame("figure", "#fig-collapse-both", 10, 560);
+</script></body></html>

@@ -1,0 +1,238 @@
+/* Keep this file small — stock cosmo/darkly does the work. */
+
+/* Navbar sits on the page grid (class added by the script in _quarto.yml).
+   Bootstrap's .navbar > .container-fluid rule sets display:flex at a higher
+   specificity, so grid has to be re-asserted here, and its gutter padding
+   dropped so the columns line up with the content below. */
+@media (min-width: 992px) {
+  .navbar > .navbar-container.page-columns {
+    display: grid;
+    align-items: center;
+    padding-left: 0;
+    padding-right: 0;
+  }
+
+  /* Every direct child must be placed explicitly — an unplaced grid item
+     auto-flows into a new row, which stacks the search and tool icons. */
+  .navbar > .navbar-container.page-columns > * {
+    grid-column: body-content-start / body-content-end;
+    grid-row: 1;
+  }
+
+  /* Brand at the body column's left edge — same line as the listing date. */
+  .navbar > .navbar-container.page-columns > .navbar-brand-container {
+    justify-self: start;
+    margin: 0;
+  }
+
+  /* Links, magnifier and moon travel together, ending at the column's right
+     edge — stock Quarto placement, just tied to the grid. */
+  .navbar > .navbar-container.page-columns > .navbar-utilities {
+    display: flex;
+    align-items: center;
+    justify-self: end;
+    gap: 0.25rem;
+    margin: 0;
+  }
+
+  /* Quarto's flex order (search 999, tools 900) carries into the wrapper and
+     would put the moon in the middle. Restate it; the id in Quarto's selector
+     is why these have to be this specific. */
+  .navbar > .navbar-container.page-columns > .navbar-utilities > .navbar-collapse {
+    order: 0;
+    flex-wrap: nowrap;
+  }
+
+  .navbar > .navbar-container.page-columns > .navbar-utilities > #quarto-search {
+    order: 1;
+  }
+
+  .navbar > .navbar-container.page-columns > .navbar-utilities > .quarto-navbar-tools {
+    order: 2;
+  }
+}
+
+/* Below the breakpoint the wrapper steps out of the way, so the collapsed
+   navbar — burger, drop-down menu, tools — behaves exactly as Quarto built it. */
+.navbar .navbar-utilities {
+  display: contents;
+}
+
+/* cosmo ships 0.5rem of navbar padding and darkly 1rem, so the band jumped
+   height on toggle. Pin one value for both themes. */
+.navbar {
+  --bs-navbar-padding-y: 0.75rem;
+}
+
+/* Sun/moon in place of Quarto's default on/off switch glyph. The stock rules
+   paint an SVG via background-image at the same specificity as this one, so
+   !important is what actually removes the switch rather than stacking on it.
+   The emoji sits inside the existing <a>, so it stays clickable. */
+.navbar .quarto-color-scheme-toggle .bi::before {
+  background: none !important;
+  content: "🌙";
+  font-family: "Apple Color Emoji", "Segoe UI Emoji", sans-serif;
+  font-size: 1rem;
+  line-height: 1;
+  width: auto;
+  height: auto;
+}
+
+.navbar .quarto-color-scheme-toggle.alternate .bi::before {
+  content: "☀️";
+}
+
+/* Just the name is red — the span comes from navbar.title in _quarto.yml. The same red
+   marks failure labels in results tables, written [Complete collapse]{.fail} in a post,
+   so the accent means one thing site-wide.
+   Two values because darkly's navbar is dark blue and a red dark enough to
+   read on cosmo's light bar disappears against it. */
+.quarto-light .navbar .brand-name,
+.quarto-light .fail {
+  color: #c0392b;
+}
+
+.quarto-dark .navbar .brand-name,
+.quarto-dark .fail {
+  color: #ff7b72;
+}
+
+/* Layout is Quarto's stock two-column card — date left, title and blurb right.
+   Only the type is toned down here. */
+.quarto-listing-default .listing-date {
+  font-size: 0.85rem;
+  opacity: 0.6;
+}
+
+.quarto-listing-default .listing-title {
+  font-size: 1.25rem;
+  font-weight: 400;
+  margin: 0.15rem 0;
+}
+
+/* Post titles carry the theme's link color so they read as clickable and match
+   every other link on the site. */
+.quarto-listing-default .listing-title a {
+  color: var(--bs-link-color);
+}
+
+.quarto-listing-default .listing-description p {
+  margin: 0;
+}
+/* Theme ships h2 1.65rem / h3 1.45rem, too close to tell a section from a
+   subsection. Drop h3 toward body size; scoped to post content so the TOC and
+   listing headings keep the theme's sizing. */
+#quarto-document-content h3 {
+  font-size: 1.2rem;
+}
+
+/* The theme's 1.5 line height sets long technical paragraphs tight. 1.7 opens up the
+   reading text only — navbar, TOC, tables, captions and listing blurbs keep 1.5. */
+#quarto-document-content p:not(.quarto-listing p),
+#quarto-document-content li:not(.quarto-listing li) {
+  line-height: 1.7;
+}
+
+/* Pandoc ships div.csl-entry { margin-bottom: 0 }, so references run together. The
+   extra selector out-specifies it without !important. */
+.csl-bib-body div.csl-entry {
+  margin-bottom: 0.9rem;
+}
+
+/* The copy button is absolutely positioned against the scaffold Quarto's JS
+   wraps around each code block, but the block's own 1rem top margin sometimes
+   collapses out through that scaffold and sometimes doesn't — so the button
+   lands inside the grey box on one block and floating above it on the next.
+   Move the margin onto the scaffold so its top edge always meets the box. */
+.code-copy-outer-scaffold {
+  margin-top: 1rem;
+}
+
+.code-copy-outer-scaffold > div.sourceCode {
+  margin-top: 0;
+}
+
+/* On a phone the loss equation and the six-column results table are wider than the
+   screen and dragged the whole page sideways. Each scrolls inside its own box instead;
+   padding keeps tall fractions from being clipped by the hidden vertical overflow. */
+.katex-display {
+  overflow-x: auto;
+  overflow-y: hidden;
+  padding-block: 0.25em;
+}
+
+figure.quarto-float-tbl > div {
+  overflow-x: auto;
+}
+
+@media (max-width: 575.98px) {
+  /* KaTeX pins the equation number (.katex-tag in Quarto's prefixed build) to the right
+     edge of the box, which on a phone lands on top of the equation. Let it follow the
+     equation instead, inside the scroll. */
+  .katex-display > .katex > .katex-html > .katex-tag {
+    position: static;
+    display: inline-block;
+    margin-left: 1em;
+  }
+
+  /* Without a floor, every column shrinks and Outcome wraps to a word per line. Keep the
+     text readable and let the whole table scroll sideways instead. */
+  figure.quarto-float-tbl table {
+    min-width: 36rem;
+  }
+}
+
+/* Figures read as figures, not as inline decoration. */
+figure img {
+  border-radius: 4px;
+}
+
+/* Uncaptioned images are bare <p><img>, so they need their own breathing room.
+   Captioned figures use the same markup plus .figure-img, so exclude those —
+   otherwise this 2rem lands between the figure and its caption. */
+p > img.img-fluid:not(.figure-img) {
+  display: block;
+  margin: 2rem auto;
+}
+
+/* A captioned figure's image is inline, so the line box adds descender space
+   under it on top of .figure-img's own 0.5rem. Block display drops the
+   descender, leaving the margin as the whole gap to the caption.
+   Two parents to match: Pandoc wraps the image in <p>, but a numbered
+   (#fig-) figure is a Quarto float and wraps it in <div> instead. */
+img.figure-img {
+  display: block;
+  margin: 0 auto 0.4rem;
+}
+
+/* Captions sit centered under the plate on a measure narrower than the body
+   column, so they read as a caption rather than as another paragraph. */
+figcaption {
+  max-width: 34rem;
+  margin-inline: auto;
+  font-size: 0.875rem;
+  opacity: 0.75;
+  text-align: center;
+}
+
+/* "Table 1" / "Figure 1" carries full contrast and weight; the caption body
+   stays quiet. The label span is wrapped by the script in _quarto.yml —
+   without it Quarto emits the whole caption as one text node.
+   opacity on the parent can't be undone by a child, so the muting moves to
+   the body text via color and the label simply keeps the full ink. */
+figcaption {
+  opacity: 1;
+  color: color-mix(in srgb, currentColor 62%, transparent);
+}
+
+figcaption .float-label {
+  color: var(--bs-body-color);
+  font-weight: 600;
+  margin-right: 0.35em;
+}
+
+/* The script strips Quarto's colon along with the label, so put it back here —
+   that keeps the separator part of the label's styling rather than the body's. */
+figcaption .float-label::after {
+  content: ":";
+}

@@ -1,0 +1,414 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<rss  xmlns:atom="http://www.w3.org/2005/Atom" 
+      xmlns:media="http://search.yahoo.com/mrss/" 
+      xmlns:content="http://purl.org/rss/1.0/modules/content/" 
+      xmlns:dc="http://purl.org/dc/elements/1.1/" 
+      version="2.0">
+<channel>
+<title>Hawar&#39;s blog</title>
+<link>https://hawardizayee.github.io/</link>
+<atom:link href="https://hawardizayee.github.io/index.xml" rel="self" type="application/rss+xml"/>
+<description>Notes on JEPA, world models, and self-supervised learning.</description>
+<generator>quarto-1.10.18</generator>
+<lastBuildDate>Sun, 13 Sep 2026 04:00:00 GMT</lastBuildDate>
+<item>
+  <title>VICReg (Variance-Invariance-Covariance Regularization)</title>
+  <link>https://hawardizayee.github.io/posts/VICReg/</link>
+  <description><![CDATA[ 
+
+
+
+
+
+<section id="overview" class="level2">
+<h2 class="anchored" data-anchor-id="overview">Overview</h2>
+<p>What follows is one method for training a self-supervised image model without labels: a joint embedding architecture (JEA), built on a siamese network <span class="citation" data-cites="bromley1993siamese">[1]</span> — two identical branches sharing one set of weights. Two augmented views of the same image are encoded, and the objective pulls their representations together.</p>
+<p>Done naively, that objective collapses — the encoder maps every input to the same point and the loss goes to zero without learning anything. This post focuses on the regularization, VICReg <span class="citation" data-cites="bardes2022vicreg">[2]</span>, that prevents it, and the role of each of its components.</p>
+<p>Everything here runs on <a href="https://github.com/facebookresearch/eb_jepa"><code>eb_jepa</code></a>, Meta’s library for energy-based joint-embedding predictive architectures <span class="citation" data-cites="terver2026eblib">[3]</span>. The code shown throughout is theirs; the runs and the numbers are mine.</p>
+</section>
+<section id="dataset" class="level2">
+<h2 class="anchored" data-anchor-id="dataset">Dataset</h2>
+<p>The well-known CIFAR-10 dataset, 50,000 samples for training and 10,000 for validation. The validation split is used only for the downstream task — it never enters the self-supervised objective.</p>
+<section id="data-augmentation" class="level3">
+<h3 class="anchored" data-anchor-id="data-augmentation">Data Augmentation</h3>
+<p>Each image <img src="https://latex.codecogs.com/png.latex?I"> is augmented twice, independently, giving the two views <img src="https://latex.codecogs.com/png.latex?X"> and <img src="https://latex.codecogs.com/png.latex?X'">.</p>
+<div id="fig-augment" class="quarto-float quarto-figure quarto-figure-center anchored">
+<figure class="quarto-float quarto-float-fig figure">
+<div aria-describedby="fig-augment-caption-0ceaefa1-69ba-4598-a22c-09a6ac19f8ca">
+<img src="https://hawardizayee.github.io/posts/VICReg/input_data_transformation.png" class="img-fluid figure-img">
+</div>
+<figcaption class="quarto-float-caption-bottom quarto-float-caption quarto-float-fig" id="fig-augment-caption-0ceaefa1-69ba-4598-a22c-09a6ac19f8ca">
+Figure&nbsp;1: Images <img src="https://latex.codecogs.com/png.latex?I">, each with two independent draws from the same augmentation pipeline.
+</figcaption>
+</figure>
+</div>
+<p>The pipeline, in order:</p>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb1" style="background: #f1f3f5;"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb1-1"><span class="im" style="color: #00769E;
+background-color: null;
+font-style: inherit;">import</span> torchvision.transforms <span class="im" style="color: #00769E;
+background-color: null;
+font-style: inherit;">as</span> T</span>
+<span id="cb1-2"></span>
+<span id="cb1-3">transform <span class="op" style="color: #5E5E5E;
+background-color: null;
+font-style: inherit;">=</span> T.Compose(</span>
+<span id="cb1-4">    [</span>
+<span id="cb1-5">        T.RandomResizedCrop(size<span class="op" style="color: #5E5E5E;
+background-color: null;
+font-style: inherit;">=</span><span class="dv" style="color: #AD0000;
+background-color: null;
+font-style: inherit;">32</span>, scale<span class="op" style="color: #5E5E5E;
+background-color: null;
+font-style: inherit;">=</span>(<span class="fl" style="color: #AD0000;
+background-color: null;
+font-style: inherit;">0.2</span>, <span class="fl" style="color: #AD0000;
+background-color: null;
+font-style: inherit;">1.0</span>)),</span>
+<span id="cb1-6">        T.RandomApply(</span>
+<span id="cb1-7">            [T.ColorJitter(brightness<span class="op" style="color: #5E5E5E;
+background-color: null;
+font-style: inherit;">=</span><span class="fl" style="color: #AD0000;
+background-color: null;
+font-style: inherit;">0.4</span>, contrast<span class="op" style="color: #5E5E5E;
+background-color: null;
+font-style: inherit;">=</span><span class="fl" style="color: #AD0000;
+background-color: null;
+font-style: inherit;">0.4</span>, saturation<span class="op" style="color: #5E5E5E;
+background-color: null;
+font-style: inherit;">=</span><span class="fl" style="color: #AD0000;
+background-color: null;
+font-style: inherit;">0.2</span>, hue<span class="op" style="color: #5E5E5E;
+background-color: null;
+font-style: inherit;">=</span><span class="fl" style="color: #AD0000;
+background-color: null;
+font-style: inherit;">0.1</span>)],</span>
+<span id="cb1-8">            p<span class="op" style="color: #5E5E5E;
+background-color: null;
+font-style: inherit;">=</span><span class="fl" style="color: #AD0000;
+background-color: null;
+font-style: inherit;">0.8</span>,</span>
+<span id="cb1-9">        ),</span>
+<span id="cb1-10">        T.RandomGrayscale(p<span class="op" style="color: #5E5E5E;
+background-color: null;
+font-style: inherit;">=</span><span class="fl" style="color: #AD0000;
+background-color: null;
+font-style: inherit;">0.2</span>),</span>
+<span id="cb1-11">        T.RandomSolarize(p<span class="op" style="color: #5E5E5E;
+background-color: null;
+font-style: inherit;">=</span><span class="fl" style="color: #AD0000;
+background-color: null;
+font-style: inherit;">0.1</span>, threshold<span class="op" style="color: #5E5E5E;
+background-color: null;
+font-style: inherit;">=</span><span class="dv" style="color: #AD0000;
+background-color: null;
+font-style: inherit;">128</span>),</span>
+<span id="cb1-12">        T.RandomHorizontalFlip(p<span class="op" style="color: #5E5E5E;
+background-color: null;
+font-style: inherit;">=</span><span class="fl" style="color: #AD0000;
+background-color: null;
+font-style: inherit;">0.5</span>),</span>
+<span id="cb1-13">        T.ToTensor(),</span>
+<span id="cb1-14">        T.Normalize((<span class="fl" style="color: #AD0000;
+background-color: null;
+font-style: inherit;">0.4914</span>, <span class="fl" style="color: #AD0000;
+background-color: null;
+font-style: inherit;">0.4822</span>, <span class="fl" style="color: #AD0000;
+background-color: null;
+font-style: inherit;">0.4465</span>), (<span class="fl" style="color: #AD0000;
+background-color: null;
+font-style: inherit;">0.2023</span>, <span class="fl" style="color: #AD0000;
+background-color: null;
+font-style: inherit;">0.1994</span>, <span class="fl" style="color: #AD0000;
+background-color: null;
+font-style: inherit;">0.2010</span>)),</span>
+<span id="cb1-15">    ]</span>
+<span id="cb1-16">)</span></code></pre></div></div>
+<p>The repo implements these as individual wrapper classes rather than composing torchvision’s random transforms; this is the equivalent stack (<a href="https://github.com/facebookresearch/eb_jepa/blob/966e61e/examples/image_jepa/dataset.py#L70-L86"><code>dataset.py</code></a>).</p>
+<p>This is the standard pipeline <span class="citation" data-cites="chen2020simclr">[4]</span> minus the Gaussian blur, which is dropped because CIFAR-10’s 32×32 images are so much smaller than ImageNet’s — at that resolution blurring removes most of the little detail the image has.</p>
+</section>
+</section>
+<section id="architecture" class="level2 page-columns page-full">
+<h2 class="anchored" data-anchor-id="architecture">Architecture</h2>
+<p>Both views <img src="https://latex.codecogs.com/png.latex?X"> and <img src="https://latex.codecogs.com/png.latex?X'"> pass through the same encoder <img src="https://latex.codecogs.com/png.latex?E_%5Ctheta">, with shared parameters across the two branches. The resulting representations <img src="https://latex.codecogs.com/png.latex?Y"> and <img src="https://latex.codecogs.com/png.latex?Y'"> go through a projector <img src="https://latex.codecogs.com/png.latex?F_%5Cphi">, a multilayer perceptron, again with shared parameters, producing the embeddings <img src="https://latex.codecogs.com/png.latex?Z"> and <img src="https://latex.codecogs.com/png.latex?Z'">.</p>
+<p>The loss is computed on those embeddings, together with two regularization terms that keep the objective from collapsing. More on those later.</p>
+<div id="fig-architecture" class="quarto-float quarto-figure quarto-figure-center anchored">
+<figure class="quarto-float quarto-float-fig figure">
+<div aria-describedby="fig-architecture-caption-0ceaefa1-69ba-4598-a22c-09a6ac19f8ca">
+<img src="https://hawardizayee.github.io/posts/VICReg/architecture.png" class="img-fluid figure-img">
+</div>
+<figcaption class="quarto-float-caption-bottom quarto-float-caption quarto-float-fig" id="fig-architecture-caption-0ceaefa1-69ba-4598-a22c-09a6ac19f8ca">
+Figure&nbsp;2: Self-supervised training with the VICReg terms.
+</figcaption>
+</figure>
+</div>
+<p>The loss function is a weighted sum of a similarity loss between the two embeddings <img src="https://latex.codecogs.com/png.latex?Z"> and <img src="https://latex.codecogs.com/png.latex?Z'">, and two regularization terms — variance and covariance — applied to each embedding on its own.</p>
+<p><span id="eq-loss"><img src="https://latex.codecogs.com/png.latex?%0A%5Cell%5Cleft(Z,%20Z'%5Cright)%20=%20s%5Cleft(Z,%20Z'%5Cright)%0A+%20%5Cmu%20%5Cleft%5B%20v(Z)%20+%20v(Z')%20%5Cright%5D%0A+%20%5Clambda%20%5Cleft%5B%20c(Z)%20+%20c(Z')%20%5Cright%5D%0A%5Ctag%7B1%7D"></span></p>
+<!-- state: drafted -->
+<section id="implementation-details" class="level3 page-columns page-full">
+<h3 class="anchored" data-anchor-id="implementation-details">Implementation details</h3>
+<p>The encoder <img src="https://latex.codecogs.com/png.latex?E_%5Ctheta"> is a torchvision ResNet18. Because CIFAR-10’s images are so much smaller than ImageNet’s, the stem’s 7×7 stride-2 convolution is replaced with a 3×3 stride-1 convolution and the first max pool is dropped <span class="citation" data-cites="chen2020simclr">[4]</span>. The classifier head goes too, which makes <img src="https://latex.codecogs.com/png.latex?Y"> the 512-dimensional pooled feature.</p>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb2" style="background: #f1f3f5;"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb2-1"><span class="va" style="color: #111111;
+background-color: null;
+font-style: inherit;">self</span>.backbone <span class="op" style="color: #5E5E5E;
+background-color: null;
+font-style: inherit;">=</span> torchvision.models.resnet18()</span>
+<span id="cb2-2"><span class="va" style="color: #111111;
+background-color: null;
+font-style: inherit;">self</span>.backbone.fc <span class="op" style="color: #5E5E5E;
+background-color: null;
+font-style: inherit;">=</span> nn.Identity()</span>
+<span id="cb2-3"><span class="va" style="color: #111111;
+background-color: null;
+font-style: inherit;">self</span>.backbone.conv1 <span class="op" style="color: #5E5E5E;
+background-color: null;
+font-style: inherit;">=</span> nn.Conv2d(<span class="dv" style="color: #AD0000;
+background-color: null;
+font-style: inherit;">3</span>, <span class="dv" style="color: #AD0000;
+background-color: null;
+font-style: inherit;">64</span>, kernel_size<span class="op" style="color: #5E5E5E;
+background-color: null;
+font-style: inherit;">=</span><span class="dv" style="color: #AD0000;
+background-color: null;
+font-style: inherit;">3</span>, stride<span class="op" style="color: #5E5E5E;
+background-color: null;
+font-style: inherit;">=</span><span class="dv" style="color: #AD0000;
+background-color: null;
+font-style: inherit;">1</span>, padding<span class="op" style="color: #5E5E5E;
+background-color: null;
+font-style: inherit;">=</span><span class="dv" style="color: #AD0000;
+background-color: null;
+font-style: inherit;">2</span>, bias<span class="op" style="color: #5E5E5E;
+background-color: null;
+font-style: inherit;">=</span><span class="va" style="color: #111111;
+background-color: null;
+font-style: inherit;">False</span>)</span>
+<span id="cb2-4"><span class="va" style="color: #111111;
+background-color: null;
+font-style: inherit;">self</span>.backbone.maxpool <span class="op" style="color: #5E5E5E;
+background-color: null;
+font-style: inherit;">=</span> nn.Identity()</span></code></pre></div></div>
+<p>(<a href="https://github.com/facebookresearch/eb_jepa/blob/966e61e/examples/image_jepa/main.py#L66-L71"><code>main.py</code></a>)</p>
+<p>The projector <img src="https://latex.codecogs.com/png.latex?F_%5Cphi"> is three <code>Linear</code> layers: a 512-unit input layer and a 1024-unit hidden layer, each followed by <code>BatchNorm</code> and <code>ReLU</code>, then a 1024-unit output layer. That makes <img src="https://latex.codecogs.com/png.latex?Z"> and <img src="https://latex.codecogs.com/png.latex?Z'"> 1024-dimensional.</p>
+<p>Optimization follows the reference implementation unchanged — LARS <span class="citation" data-cites="you2017lars">[5]</span> under a warmup-cosine schedule. Training runs for 300 epochs at batch size 256, seed 42; the rest of the configuration is <a href="https://github.com/facebookresearch/eb_jepa/blob/966e61e/examples/image_jepa/cfgs/default.yaml"><code>cfgs/default.yaml</code></a> as written.</p>
+
+<div class="no-row-height column-margin column-container"><div class="">
+<p>Two values depart from the default config: the projector is 1024 wide rather than 2048, and <img src="https://latex.codecogs.com/png.latex?%5Clambda%20=%20100"> rather than 80. Both are the repo’s own best-reported setting (<a href="https://github.com/facebookresearch/eb_jepa/blob/966e61e/examples/image_jepa/README.md#impact-of-regularizations"><code>README.md</code></a>).</p>
+</div></div></section>
+</section>
+<section id="vicreg" class="level2">
+<h2 class="anchored" data-anchor-id="vicreg">VICReg</h2>
+<!-- state: stub -->
+<p>If we train the model just on the invariance loss (MSE) — in other words</p>
+<p><span id="eq-invariance-only"><img src="https://latex.codecogs.com/png.latex?%0A%5Cell%5Cleft(Z,%20Z'%5Cright)%20=%20s%5Cleft(Z,%20Z'%5Cright)%0A%5Ctag%7B2%7D"></span></p>
+<p>the projector soon converges to a constant function: regardless of the input, it produces the same output. It won’t matter what we feed as <img src="https://latex.codecogs.com/png.latex?X"> and <img src="https://latex.codecogs.com/png.latex?X'"> — it will produce the same projector output (<img src="https://latex.codecogs.com/png.latex?Z%20=%20Z'">) without learning anything meaningful.</p>
+<p>And the collapse is not confined to two views of the same image. Even when the branches are fed different images entirely — <img src="https://latex.codecogs.com/png.latex?I_i"> a car, <img src="https://latex.codecogs.com/png.latex?I_j"> a dog — the embeddings still come out the same, as if there were no feature anywhere in the model that distinguishes any two images.</p>
+<div id="fig-collapse-both" class="quarto-float quarto-figure quarto-figure-center anchored">
+<figure class="quarto-float quarto-float-fig figure">
+<div aria-describedby="fig-collapse-both-caption-0ceaefa1-69ba-4598-a22c-09a6ac19f8ca">
+<img src="https://hawardizayee.github.io/posts/VICReg/std0_cov0.png" class="img-fluid figure-img">
+</div>
+<figcaption class="quarto-float-caption-bottom quarto-float-caption quarto-float-fig" id="fig-collapse-both-caption-0ceaefa1-69ba-4598-a22c-09a6ac19f8ca">
+Figure&nbsp;3: Trained on the invariance term alone — neither variance nor covariance regularization. Every class lands on the same embedding and the per-feature std bar sits at zero. A random 32 of the 1024 features are shown.
+</figcaption>
+</figure>
+</div>
+<!-- state: stub -->
+<p>Intuitively, you might be thinking: if we only ever compare two transformations of the same image — a cropped car against the same car flipped horizontally — and the model never has to tell a car from a dog, then introducing negative sampling, training on negative pairs as well, might prevent the collapse. That instinct is right, and contrastive learning is built on it — a line of work with its own trade-offs, and a topic for another time.</p>
+<p>VICReg takes the other route: keep the objective non-contrastive and prevent collapse with a regularizer instead. The first one asks for some degree of variety across the embeddings.</p>
+<p><span id="eq-variance-only"><img src="https://latex.codecogs.com/png.latex?%0A%5Cell%5Cleft(Z,%20Z'%5Cright)%20=%20s%5Cleft(Z,%20Z'%5Cright)%20+%20%5Cmu%20%5Cleft%5B%20v(Z)%20+%20v(Z')%20%5Cright%5D%0A%5Ctag%7B3%7D"></span></p>
+<p>where <img src="https://latex.codecogs.com/png.latex?v"> is a hinge on the per-dimension standard deviation,</p>
+<p><span id="eq-variance"><img src="https://latex.codecogs.com/png.latex?%0Av(Z)%20=%20%5Cfrac%7B1%7D%7Bd%7D%20%5Csum_%7Bj=1%7D%5E%7Bd%7D%20%5Cmax%5Cleft(0,%5C;%20%5Cgamma%20-%20S%5C!%5Cleft(z%5Ej,%20%5Cepsilon%5Cright)%5Cright)%0A%5Ctag%7B4%7D"></span></p>
+<p>and <img src="https://latex.codecogs.com/png.latex?S"> is the regularized standard deviation,</p>
+<p><img src="https://latex.codecogs.com/png.latex?%0AS(x,%20%5Cepsilon)%20=%20%5Csqrt%7B%5Coperatorname%7BVar%7D(x)%20+%20%5Cepsilon%7D%0A"></p>
+<p>Here <img src="https://latex.codecogs.com/png.latex?z%5Ej"> is the <img src="https://latex.codecogs.com/png.latex?j">-th column of <img src="https://latex.codecogs.com/png.latex?Z"> — feature <img src="https://latex.codecogs.com/png.latex?j"> taken across the batch.</p>
+<div id="fig-hinge" class="quarto-float quarto-figure quarto-figure-center anchored">
+<figure class="quarto-float quarto-float-fig figure">
+<div aria-describedby="fig-hinge-caption-0ceaefa1-69ba-4598-a22c-09a6ac19f8ca">
+<img src="https://hawardizayee.github.io/posts/VICReg/hinge_std.png" class="img-fluid figure-img">
+</div>
+<figcaption class="quarto-float-caption-bottom quarto-float-caption quarto-float-fig" id="fig-hinge-caption-0ceaefa1-69ba-4598-a22c-09a6ac19f8ca">
+Figure&nbsp;4: The penalty is flat above <img src="https://latex.codecogs.com/png.latex?%5Cgamma">, so the term pushes each feature up to the target and no further.
+</figcaption>
+</figure>
+</div>
+<p>Mechanically, the hinge contributes a loss of 1 — the maximum per feature — when a feature has zero variance, and nothing at all once its standard deviation reaches <img src="https://latex.codecogs.com/png.latex?%5Cgamma"> or above. Keep in mind that <img src="https://latex.codecogs.com/png.latex?%5Cgamma">, here 1, is a hyperparameter.</p>
+<p>Turning on the variance term alone gives every feature signal — none of them collapsed to a constant.</p>
+<div id="fig-var-only" class="quarto-float quarto-figure quarto-figure-center anchored">
+<figure class="quarto-float quarto-float-fig figure">
+<div aria-describedby="fig-var-only-caption-0ceaefa1-69ba-4598-a22c-09a6ac19f8ca">
+<img src="https://hawardizayee.github.io/posts/VICReg/std1_cov0.png" class="img-fluid figure-img">
+</div>
+<figcaption class="quarto-float-caption-bottom quarto-float-caption quarto-float-fig" id="fig-var-only-caption-0ceaefa1-69ba-4598-a22c-09a6ac19f8ca">
+Figure&nbsp;5: With the variance term on, no feature is constant — every one carries signal. Variance regularization only, no covariance term.
+</figcaption>
+</figure>
+</div>
+<p>But that is signal within each feature, without the features being aware of each other. In other words, we can end up with the same feature occupying every slot. If we check the covariance of <img src="https://latex.codecogs.com/png.latex?Z"> — see below.</p>
+<div id="fig-cov-collapse" class="quarto-float quarto-figure quarto-figure-center anchored">
+<figure class="quarto-float quarto-float-fig figure">
+<div aria-describedby="fig-cov-collapse-caption-0ceaefa1-69ba-4598-a22c-09a6ac19f8ca">
+<img src="https://hawardizayee.github.io/posts/VICReg/cov_collapse.png" class="img-fluid figure-img">
+</div>
+<figcaption class="quarto-float-caption-bottom quarto-float-caption quarto-float-fig" id="fig-cov-collapse-caption-0ceaefa1-69ba-4598-a22c-09a6ac19f8ca">
+Figure&nbsp;6: Per-feature variance says nothing about redundancy: the off-diagonal mass means the features are highly redundant.
+</figcaption>
+</figure>
+</div>
+<p>So we have turned not learning at all into learning features that are highly redundant. This is the job of the covariance loss: to reduce that redundancy. If a feature is correlated with another, as in the covariance matrix above, we add that to the loss.</p>
+<p>We can define the covariance regularization term as follows:</p>
+<p><span id="eq-covariance"><img src="https://latex.codecogs.com/png.latex?%0Ac(Z)%20=%20%5Cfrac%7B1%7D%7Bd%7D%20%5Csum_%7Bi%20%5Cneq%20j%7D%20%5Cleft%5B%20C(Z)%20%5Cright%5D_%7Bi,j%7D%5E2%0A%5Ctag%7B5%7D"></span></p>
+<p>The diagonal is excluded, since those entries are each feature’s own variance rather than a covariance between features.</p>
+<p>Now we have three forces acting on the embeddings <img src="https://latex.codecogs.com/png.latex?Z"> and <img src="https://latex.codecogs.com/png.latex?Z'"> — VICReg, variance-invariance-covariance regularization, in its full glory. The invariance term <img src="https://latex.codecogs.com/png.latex?s(Z,%20Z')"> is the attractive force, pulling the two embeddings together (Equation&nbsp;1) — intuitively, a cropped car and a horizontally flipped car are both still cars. Opposing it are two repulsive forces, each applied to the embeddings separately. The variance regularizer guarantees each feature a spread across the samples in the batch (Equation&nbsp;4): a feature can’t give every image — car, dog, horse — the same value. The covariance regularizer decorrelates the features from one another (Equation&nbsp;5), so the model has to learn more than a single feature to tell a car from the rest.</p>
+<p>Notice that both regularizers are statistics over the batch: variance and covariance only exist across more than one sample. The way I like to think about it, <strong>the model is learning by comparison</strong>.</p>
+<div id="fig-vicreg-full" class="quarto-float quarto-figure quarto-figure-center anchored">
+<figure class="quarto-float quarto-float-fig figure">
+<div aria-describedby="fig-vicreg-full-caption-0ceaefa1-69ba-4598-a22c-09a6ac19f8ca">
+<img src="https://hawardizayee.github.io/posts/VICReg/std_1_cov100.png" class="img-fluid figure-img">
+</div>
+<figcaption class="quarto-float-caption-bottom quarto-float-caption quarto-float-fig" id="fig-vicreg-full-caption-0ceaefa1-69ba-4598-a22c-09a6ac19f8ca">
+Figure&nbsp;7: Variance and covariance of <img src="https://latex.codecogs.com/png.latex?Z"> with both regularizers on.
+</figcaption>
+</figure>
+</div>
+<!-- state: drafted -->
+</section>
+<section id="evaluation" class="level2">
+<h2 class="anchored" data-anchor-id="evaluation">Evaluation</h2>
+<p>The model is evaluated the standard way: a linear probe, a single linear classification head trained on the representation <img src="https://latex.codecogs.com/png.latex?Y">. Here the probe trains alongside pretraining, on <img src="https://latex.codecogs.com/png.latex?X"> — one of the two augmented views. Both views are independent draws from the same pipeline, so which one it sees makes no difference.</p>
+<div id="fig-probe" class="quarto-float quarto-figure quarto-figure-center anchored">
+<figure class="quarto-float quarto-float-fig figure">
+<div aria-describedby="fig-probe-caption-0ceaefa1-69ba-4598-a22c-09a6ac19f8ca">
+<img src="https://hawardizayee.github.io/posts/VICReg/linear_probe.png" class="img-fluid figure-img">
+</div>
+<figcaption class="quarto-float-caption-bottom quarto-float-caption quarto-float-fig" id="fig-probe-caption-0ceaefa1-69ba-4598-a22c-09a6ac19f8ca">
+Figure&nbsp;8: Linear-probe training on one augmented view.
+</figcaption>
+</figure>
+</div>
+<p>Here <img src="https://latex.codecogs.com/png.latex?t"> is the target label. <img src="https://latex.codecogs.com/png.latex?Y"> is taken with the gradient detached, so the probe’s loss never reaches <img src="https://latex.codecogs.com/png.latex?E_%5Ctheta"> — the encoder is shaped by the self-supervised objective alone. <img src="https://latex.codecogs.com/png.latex?G_%5Cpsi"> is a single linear head scoring <img src="https://latex.codecogs.com/png.latex?Y"> against the ten classes, and CE is the cross-entropy between its prediction <img src="https://latex.codecogs.com/png.latex?%5Chat%7Bt%7D"> and the corresponding target. The accuracy reported below is measured on the validation split, where images are not augmented.</p>
+<p>Besides the regularizer ablations from the previous section, two more experiments are worth sharing.</p>
+<p>The first is training without a projector at all. The reason to have one is to absorb the magnitude of the similarity pull. SimCLR makes the case with a neat experiment <span class="citation" data-cites="chen2020simclr">[4]</span>: train a classifier to recover which augmentation was applied to an image, once from the encoder output <img src="https://latex.codecogs.com/png.latex?Y"> and once from the projector output <img src="https://latex.codecogs.com/png.latex?Z">. From <img src="https://latex.codecogs.com/png.latex?Z"> it struggles. Pulling two views of the same image onto the same embedding necessarily destroys whatever distinguishes them — the color jitter, the flip, the crop — so that information survives in <img src="https://latex.codecogs.com/png.latex?Y"> and is largely gone by <img src="https://latex.codecogs.com/png.latex?Z">. Keeping the projector means the loss does its crushing there, and <img src="https://latex.codecogs.com/png.latex?Y"> is left intact for the downstream task.</p>
+<p>The second is swapping the hinge from the standard deviation onto the variance. VICReg is explicit that this matters:</p>
+<blockquote class="blockquote">
+<p>Using the standard deviation and not directly the variance is crucial. Indeed, if we take <img src="https://latex.codecogs.com/png.latex?S(x)%20=%20%5Coperatorname%7BVar%7D(x)"> in the hinge function, the gradient of <img src="https://latex.codecogs.com/png.latex?S"> with respect to <img src="https://latex.codecogs.com/png.latex?x"> becomes close to 0 when <img src="https://latex.codecogs.com/png.latex?x"> is close to <img src="https://latex.codecogs.com/png.latex?%5Cbar%7Bx%7D">. In this case, the gradient of <img src="https://latex.codecogs.com/png.latex?v"> also becomes close to 0 and the embeddings collapse.</p>
+<p>— <span class="citation" data-cites="bardes2022vicreg">[2]</span></p>
+</blockquote>
+<p>I could not verify that claim, at least at this scale. Substituting the variance for the standard deviation in Equation&nbsp;4 yielded 89.67 validation accuracy on CIFAR-10 — 0.23 points above the baseline, with no sign of the collapse the paper predicts. That is one seed with a ResNet-18 on CIFAR-10; the paper’s experiments are on ImageNet with a ResNet-50.</p>
+<div id="fig-val-acc" class="quarto-float quarto-figure quarto-figure-center anchored">
+<figure class="quarto-float quarto-float-fig figure">
+<div aria-describedby="fig-val-acc-caption-0ceaefa1-69ba-4598-a22c-09a6ac19f8ca">
+<img src="https://hawardizayee.github.io/posts/VICReg/val_acc.png" class="img-fluid figure-img">
+</div>
+<figcaption class="quarto-float-caption-bottom quarto-float-caption quarto-float-fig" id="fig-val-acc-caption-0ceaefa1-69ba-4598-a22c-09a6ac19f8ca">
+Figure&nbsp;9: Validation probe accuracy per ablation. Single seed (42), so each curve is one observation rather than a mean over runs.
+</figcaption>
+</figure>
+</div>
+<p>Adding the regularizers one at a time separates their roles. The variance term is what stands between the model and complete collapse; the covariance term is worth about twenty points on top of it.</p>
+<div id="tbl-ablation" class="quarto-float quarto-figure quarto-figure-center anchored" data-tbl-colwidths="[6,6,11,8,51,18]">
+<figure class="quarto-float quarto-float-tbl figure">
+<figcaption class="quarto-float-caption-top quarto-float-caption quarto-float-tbl" id="tbl-ablation-caption-0ceaefa1-69ba-4598-a22c-09a6ac19f8ca">
+Table&nbsp;1: Run summary — validation probe accuracy at epoch 300.
+</figcaption>
+<div aria-describedby="tbl-ablation-caption-0ceaefa1-69ba-4598-a22c-09a6ac19f8ca">
+<table class="caption-top table">
+<colgroup>
+<col style="width: 6%">
+<col style="width: 6%">
+<col style="width: 11%">
+<col style="width: 8%">
+<col style="width: 51%">
+<col style="width: 18%">
+</colgroup>
+<thead>
+<tr class="header">
+<th style="text-align: center;"><img src="https://latex.codecogs.com/png.latex?v"></th>
+<th style="text-align: center;"><img src="https://latex.codecogs.com/png.latex?c"></th>
+<th style="text-align: center;">Projector</th>
+<th style="text-align: center;">Hinge</th>
+<th>Outcome</th>
+<th style="text-align: right;">Accuracy</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td style="text-align: center;">✓</td>
+<td style="text-align: center;">✓</td>
+<td style="text-align: center;">✓</td>
+<td style="text-align: center;">std</td>
+<td>Baseline (Figure&nbsp;7)</td>
+<td style="text-align: right;">89.44</td>
+</tr>
+<tr class="even">
+<td style="text-align: center;">✓</td>
+<td style="text-align: center;">✗</td>
+<td style="text-align: center;">✓</td>
+<td style="text-align: center;">std</td>
+<td><span class="fail">Dimensional collapse</span> — features vary, but duplicate each other (Figure&nbsp;6)</td>
+<td style="text-align: right;">70.34</td>
+</tr>
+<tr class="odd">
+<td style="text-align: center;">✗</td>
+<td style="text-align: center;">✓</td>
+<td style="text-align: center;">✓</td>
+<td style="text-align: center;">—</td>
+<td><span class="fail">Complete collapse</span></td>
+<td style="text-align: right;">17</td>
+</tr>
+<tr class="even">
+<td style="text-align: center;">✗</td>
+<td style="text-align: center;">✗</td>
+<td style="text-align: center;">✓</td>
+<td style="text-align: center;">—</td>
+<td><span class="fail">Complete collapse</span> — every input maps to one point (Figure&nbsp;3)</td>
+<td style="text-align: right;">16.42</td>
+</tr>
+<tr class="odd">
+<td style="text-align: center;">✓</td>
+<td style="text-align: center;">✓</td>
+<td style="text-align: center;">✗</td>
+<td style="text-align: center;">std</td>
+<td>No collapse; loss taken on <img src="https://latex.codecogs.com/png.latex?Y"> directly</td>
+<td style="text-align: right;">87.49</td>
+</tr>
+<tr class="even">
+<td style="text-align: center;">✓</td>
+<td style="text-align: center;">✓</td>
+<td style="text-align: center;">✓</td>
+<td style="text-align: center;">var</td>
+<td>No collapse, despite the paper’s prediction</td>
+<td style="text-align: right;">89.67</td>
+</tr>
+</tbody>
+</table>
+</div>
+</figure>
+</div>
+<p>All six runs are a single seed (42) on one RTX 4090, so each number is one observation rather than a mean over runs.</p>
+
+
+
+</section>
+
+<div id="quarto-appendix" class="default"><section class="quarto-appendix-contents" id="quarto-bibliography"><h2 class="anchored quarto-appendix-heading">References</h2><div id="refs" class="references csl-bib-body" data-entry-spacing="0">
+<div id="ref-bromley1993siamese" class="csl-entry">
+<div class="csl-left-margin">[1] </div><div class="csl-right-inline">J. Bromley, I. Guyon, Y. LeCun, E. Säckinger, and R. Shah, <span>“Signature verification using a <span>"</span>siamese<span>"</span> time delay neural network,”</span> in <em>Advances in neural information processing systems (NIPS)</em>, 1993. Available: <a href="https://papers.neurips.cc/paper_files/paper/1993/file/288cc0ff022877bd3df94bc9360b9c5d-Paper.pdf">https://papers.neurips.cc/paper_files/paper/1993/file/288cc0ff022877bd3df94bc9360b9c5d-Paper.pdf</a></div>
+</div>
+<div id="ref-bardes2022vicreg" class="csl-entry">
+<div class="csl-left-margin">[2] </div><div class="csl-right-inline">A. Bardes, J. Ponce, and Y. LeCun, <span>“<span>VICReg</span>: Variance-invariance-covariance regularization for self-supervised learning,”</span> in <em>International conference on learning representations</em>, 2022.</div>
+</div>
+<div id="ref-terver2026eblib" class="csl-entry">
+<div class="csl-left-margin">[3] </div><div class="csl-right-inline">B. Terver <em>et al.</em>, <span>“A lightweight library for energy-based joint-embedding predictive architectures.”</span> 2026. Available: <a href="https://arxiv.org/abs/2602.03604">https://arxiv.org/abs/2602.03604</a></div>
+</div>
+<div id="ref-chen2020simclr" class="csl-entry">
+<div class="csl-left-margin">[4] </div><div class="csl-right-inline">T. Chen, S. Kornblith, M. Norouzi, and G. Hinton, <span>“A simple framework for contrastive learning of visual representations,”</span> in <em>Proceedings of the 37th international conference on machine learning (ICML)</em>, 2020.</div>
+</div>
+<div id="ref-you2017lars" class="csl-entry">
+<div class="csl-left-margin">[5] </div><div class="csl-right-inline">Y. You, I. Gitman, and B. Ginsburg, <span>“Large batch training of convolutional networks,”</span> <em>arXiv preprint arXiv:1708.03888</em>, 2017, Available: <a href="https://arxiv.org/abs/1708.03888">https://arxiv.org/abs/1708.03888</a></div>
+</div>
+</div></section></div> ]]></description>
+  <guid>https://hawardizayee.github.io/posts/VICReg/</guid>
+  <pubDate>Sun, 13 Sep 2026 04:00:00 GMT</pubDate>
+</item>
+</channel>
+</rss>
