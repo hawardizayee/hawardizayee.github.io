@@ -1,12 +1,22 @@
 project:
   type: website
   output-dir: _site
+  render:
+    - "**/*.qmd"
+    - "**/*.md"
+    # Per-post working files: drafting state and raw notes, never published.
+    - "!posts/**/status.md"
+    - "!posts/**/notes.md"
 
 website:
   title: "Hawar's blog"
   description: "Notes on JEPA, world models, and self-supervised learning."
   site-url: "https://hawardizayee.github.io"
   search: true
+  # Link previews when a page is shared (LinkedIn, X, Slack). site-url above is what
+  # turns image paths into the absolute URLs those crawlers require.
+  open-graph: true
+  twitter-card: true
   navbar:
     # Span so only the name takes the accent color; plain text everywhere else
     # (page <title>, RSS channel) comes from website.title above.
@@ -16,8 +26,14 @@ website:
         href: index.qmd
       - text: About
         href: about.qmd
+      # Off-site profiles open in a new tab. link-external-newwindow below only reaches
+      # links in page content, not the navbar, so each item needs its own target.
       - icon: github
         href: https://github.com/hawardizayee
+        target: _blank
+      - icon: linkedin
+        href: https://www.linkedin.com/in/hawardzaee/
+        target: _blank
       - icon: rss
         href: index.xml
 
@@ -32,6 +48,11 @@ format:
     code-copy: true
     code-overflow: wrap
     html-math-method: katex
+    # Links off the site open in a new tab; internal anchors and crossrefs stay in place.
+    link-external-newwindow: true
+    # Equation hover popups clip KaTeX's right-aligned \tag against the tooltip edge,
+    # overlapping the equation. Links still jump to the equation.
+    crossrefs-hover: false
     reading-time: true
     # Two jobs. First, put the navbar on Quarto's own page grid so the brand
     # lines up with the listing date; borrowing the class keeps it correct
@@ -61,7 +82,30 @@ format:
               parts.forEach(function (el) { group.appendChild(el); });
             }
           });
+
+          // Quarto writes "Table 1: ..." as one bare text node, so CSS cannot
+          // reach the label on its own. Wrap it so the label and the caption
+          // body can be styled apart. First text node only — the rest of the
+          // caption may contain links and math that must not be touched.
+          document.addEventListener("DOMContentLoaded", function () {
+            // Leading \s* matters: Quarto puts a newline before the label.
+            var LABEL = /^\s*((?:Table|Figure)\s*\d+)\s*:\s*/;
+            document.querySelectorAll("figcaption").forEach(function (cap) {
+              var node = cap.firstChild;
+              while (node && node.nodeType === 3 && !node.nodeValue.trim()) {
+                node = node.nextSibling;
+              }
+              if (!node || node.nodeType !== 3) return;
+              var m = node.nodeValue.match(LABEL);
+              if (!m) return;
+              var span = document.createElement("span");
+              span.className = "float-label";
+              span.textContent = m[1];
+              node.nodeValue = node.nodeValue.slice(m[0].length);
+              cap.insertBefore(span, node);
+            });
+          });
         </script>
 
 bibliography: references.bib
-csl: https://www.zotero.org/styles/apa
+csl: https://www.zotero.org/styles/ieee

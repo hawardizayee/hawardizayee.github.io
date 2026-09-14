@@ -12,3 +12,6 @@
 .DS_Store
 
 TODO
+
+# Per-post drafting state: working notes, never published or committed.
+posts/**/status.md

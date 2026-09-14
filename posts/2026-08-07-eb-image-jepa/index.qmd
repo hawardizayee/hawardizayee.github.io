@@ -1,26 +1,45 @@
 ---
-title: "JEA (Joint Embedding Architecture)"
-date: 2026-08-07
-# image: <figure>.png          # thumbnail, once a figure exists
+title: "VICReg (Variance-Invariance-Covariance Regularization)"
+description: "Dissecting each VICReg component to understand its role."
+date: 2026-09-13
+date-modified: ""
+# Share-card image only. Set inside open-graph / twitter-card rather than as `image:`,
+# so it never becomes a listing thumbnail.
+open-graph:
+  image: val_acc.png
+twitter-card:
+  image: val_acc.png
+  card-style: summary_large_image
 # code-repo: "https://github.com/hawardizayee/<post-repo>"
 ---
 
 ## Overview
 
-![](image.png)
+What follows is one method for training a self-supervised image model without labels: a
+joint embedding architecture (JEA), built on a siamese network [@bromley1993siamese] — two
+identical branches sharing one set of weights. Two augmented views of the same image are
+encoded, and the objective pulls their representations together.
 
-# Dataset
+Done naively, that objective collapses — the encoder maps every input to the same point and
+the loss goes to zero without learning anything. This post focuses on the regularization,
+VICReg [@bardes2022vicreg], that prevents it, and the role of each of its components.
+
+Everything here runs on [`eb_jepa`](https://github.com/facebookresearch/eb_jepa), Meta's library for energy-based joint-embedding
+predictive architectures [@terver2026eblib]. The code shown throughout is theirs; the
+runs and the numbers are mine.
+
+## Dataset
 
 The well-known CIFAR-10 dataset, 50,000 samples for training and 10,000 for validation.
 The validation split is used only for the downstream task — it never enters the
 self-supervised objective.
 
-## Data Augmentation
+### Data Augmentation
 
-Each sample is transformed into two views, $x_1$ and $x_2$. Both are drawn from the same
-pipeline, so there is no asymmetry between the two transformations.
+Each image $I$ is augmented twice, independently, giving the two views $X$ and $X'$.
 
-![](input_data_transformation.png)
+![Images $I$, each with two independent draws from the same augmentation
+pipeline.](input_data_transformation.png){#fig-augment}
 
 The pipeline, in order:
 
@@ -45,11 +64,228 @@ transform = T.Compose(
 
 The repo implements these as individual wrapper classes rather than composing torchvision's
 random transforms; this is the equivalent stack
-([`dataset.py`](https://github.com/Hawar-Dzaee/eb_jepa/blob/357ba65ac9219650b0b55c2a64dd697d98c6d681/examples/image_jepa/dataset.py#L70-L86)).
+([`dataset.py`](https://github.com/facebookresearch/eb_jepa/blob/966e61e/examples/image_jepa/dataset.py#L70-L86)).
 
-[HAWAR: one line on what stands out about this augmentation stack — it's SimCLR's, minus
-Gaussian blur, at a resolution where a 0.2-scale crop is a 14×14 patch.]
+This is the standard pipeline [@chen2020simclr] minus the Gaussian blur, which is dropped
+because CIFAR-10's 32×32 images are so much smaller than ImageNet's — at that resolution
+blurring removes most of the little detail the image has.
 
----
+## Architecture
 
-(SSL) Dark Matter of Intelligence
+Both views $X$ and $X'$ pass through the same encoder $E_\theta$, with shared parameters
+across the two branches. The
+resulting representations $Y$ and $Y'$ go through a projector $F_\phi$, a multilayer
+perceptron, again with shared parameters, producing the embeddings $Z$ and $Z'$.
+
+The loss is computed on those embeddings, together with two regularization terms that keep
+the objective from collapsing. More on those later.
+
+![Self-supervised training with the VICReg terms.](architecture.png){#fig-architecture}
+
+The loss function is a weighted sum of a similarity loss between the two embeddings $Z$ and
+$Z'$, and two regularization terms — variance and covariance — applied to each embedding on
+its own.
+
+$$
+\ell\left(Z, Z'\right) = s\left(Z, Z'\right)
++ \mu \left[ v(Z) + v(Z') \right]
++ \lambda \left[ c(Z) + c(Z') \right]
+$$ {#eq-loss}
+
+<!-- state: drafted -->
+### Implementation details
+
+The encoder $E_\theta$ is a torchvision ResNet18. Because CIFAR-10's images are so much
+smaller than ImageNet's, the stem's 7×7 stride-2 convolution is replaced with a 3×3 stride-1
+convolution and the first max pool is dropped [@chen2020simclr]. The classifier head goes
+too, which makes $Y$ the 512-dimensional pooled feature.
+
+```python
+self.backbone = torchvision.models.resnet18()
+self.backbone.fc = nn.Identity()
+self.backbone.conv1 = nn.Conv2d(3, 64, kernel_size=3, stride=1, padding=2, bias=False)
+self.backbone.maxpool = nn.Identity()
+```
+
+([`main.py`](https://github.com/facebookresearch/eb_jepa/blob/966e61e/examples/image_jepa/main.py#L66-L71))
+
+The projector $F_\phi$ is three `Linear` layers: a 512-unit input layer and a 1024-unit
+hidden layer, each followed by `BatchNorm` and `ReLU`, then a 1024-unit output layer. That
+makes $Z$ and $Z'$ 1024-dimensional.
+
+Optimization follows the reference implementation unchanged — LARS [@you2017lars] under a
+warmup-cosine schedule. Training runs for 300 epochs at batch size 256, seed 42; the rest of
+the configuration is
+[`cfgs/default.yaml`](https://github.com/facebookresearch/eb_jepa/blob/966e61e/examples/image_jepa/cfgs/default.yaml)
+as written.
+
+::: {.column-margin}
+Two values depart from the default config: the projector is 1024 wide rather than 2048, and
+$\lambda = 100$ rather than 80. Both are the repo's own best-reported setting
+([`README.md`](https://github.com/facebookresearch/eb_jepa/blob/966e61e/examples/image_jepa/README.md#impact-of-regularizations)).
+:::
+
+## VICReg
+
+<!-- state: stub -->
+
+If we train the model just on the invariance loss (MSE) — in other words
+
+$$
+\ell\left(Z, Z'\right) = s\left(Z, Z'\right)
+$$ {#eq-invariance-only}
+
+the projector soon converges to a constant function: regardless of the input, it produces
+the same output. It won't matter what we feed as $X$ and $X'$ — it will produce the same
+projector output ($Z = Z'$) without learning anything meaningful.
+
+And the collapse is not confined to two views of the same image. Even when the branches are
+fed different images entirely — $I_i$ a car, $I_j$ a dog — the embeddings still come out the
+same, as if there were no feature anywhere in the model that distinguishes any two images.
+
+![Trained on the invariance term alone — neither variance nor covariance regularization.
+Every class lands on the same embedding and the per-feature std bar sits at zero. A random
+32 of the 1024 features are shown.](std0_cov0.png){#fig-collapse-both}
+
+<!-- state: stub -->
+
+Intuitively, you might be thinking: if we only ever compare two transformations of the same
+image — a cropped car against the same car flipped horizontally — and the model never
+has to tell a car from a dog, then introducing negative sampling, training on negative pairs
+as well, might prevent the collapse. That instinct is right, and contrastive learning is
+built on it — a line of work with its own trade-offs, and a topic for another time.
+
+VICReg takes the other route: keep the objective non-contrastive and prevent collapse with
+a regularizer instead. The first one asks for some degree of variety across the embeddings.
+
+$$
+\ell\left(Z, Z'\right) = s\left(Z, Z'\right) + \mu \left[ v(Z) + v(Z') \right]
+$$ {#eq-variance-only}
+
+where $v$ is a hinge on the per-dimension standard deviation,
+
+$$
+v(Z) = \frac{1}{d} \sum_{j=1}^{d} \max\left(0,\; \gamma - S\!\left(z^j, \epsilon\right)\right)
+$$ {#eq-variance}
+
+and $S$ is the regularized standard deviation,
+
+$$
+S(x, \epsilon) = \sqrt{\operatorname{Var}(x) + \epsilon}
+$$
+
+Here $z^j$ is the $j$-th column of $Z$ — feature $j$ taken across the batch.
+
+![The penalty is flat above $\gamma$, so the term pushes each feature up to the target and no
+further.](hinge_std.png){#fig-hinge}
+
+Mechanically, the hinge contributes a loss of 1 — the maximum per feature — when a feature
+has zero variance, and nothing at all once its standard deviation reaches $\gamma$ or above.
+Keep in mind that $\gamma$, here 1, is a hyperparameter.
+
+Turning on the variance term alone gives every feature signal — none of them collapsed to a
+constant.
+
+![With the variance term on, no feature is constant — every one carries signal. Variance
+regularization only, no covariance term.](std1_cov0.png){#fig-var-only}
+
+But that is signal within each feature, without the features being aware of each other. In
+other words, we can end up with the same feature occupying every slot. If we check the
+covariance of $Z$ — see below.
+
+![Per-feature variance says nothing about redundancy: the off-diagonal mass means the
+features are highly redundant.](cov_collapse.png){#fig-cov-collapse}
+
+So we have turned not learning at all into learning features that are highly redundant. This
+is the job of the covariance loss: to reduce that redundancy. If a feature is correlated with
+another, as in the covariance matrix above, we add that to the loss.
+
+We can define the covariance regularization term as follows:
+
+$$
+c(Z) = \frac{1}{d} \sum_{i \neq j} \left[ C(Z) \right]_{i,j}^2
+$$ {#eq-covariance}
+
+The diagonal is excluded, since those entries are each feature's own variance rather than a
+covariance between features.
+
+Now we have three forces acting on the embeddings $Z$ and $Z'$ — VICReg,
+variance-invariance-covariance regularization, in its full glory. The invariance term
+$s(Z, Z')$ is the attractive force, pulling the two embeddings together (@eq-loss) —
+intuitively, a cropped car and a horizontally flipped car are both still cars. Opposing it
+are two repulsive forces, each applied to the embeddings separately. The variance
+regularizer guarantees each feature a spread across the samples in the batch
+(@eq-variance): a feature can't give every image — car, dog, horse — the same value. The
+covariance regularizer decorrelates the features from one another (@eq-covariance), so the
+model has to learn more than a single feature to tell a car from the rest.
+
+Notice that both regularizers are statistics over the batch: variance and covariance only
+exist across more than one sample. The way I like to think about it, **the model is
+learning by comparison**.
+
+![Variance and covariance of $Z$ with both regularizers
+on.](std_1_cov100.png){#fig-vicreg-full}
+
+<!-- state: drafted -->
+## Evaluation
+
+The model is evaluated the standard way: a linear probe, a single linear classification
+head trained on the representation $Y$. Here the probe trains alongside pretraining, on
+$X$ — one of the two augmented views. Both views are independent draws from the same
+pipeline, so which one it sees makes no difference.
+
+![Linear-probe training on one augmented view.](linear_probe.png){#fig-probe}
+
+Here $t$ is the target label. $Y$ is taken with the gradient detached, so the probe's loss never
+reaches $E_\theta$ — the encoder is shaped by the self-supervised objective alone. $G_\psi$
+is a single linear head scoring $Y$ against the ten classes, and CE is the cross-entropy
+between its prediction $\hat{t}$ and the corresponding target. The accuracy reported below
+is measured on the validation split, where images are not augmented.
+
+Besides the regularizer ablations from the previous section, two more experiments are
+worth sharing.
+
+The first is training without a projector at all. The reason to have one is to absorb the
+magnitude of the similarity pull. SimCLR makes the case with a neat experiment
+[@chen2020simclr]: train a classifier to recover which augmentation was applied to an
+image, once from the encoder output $Y$ and once from the projector output $Z$. From $Z$ it
+struggles. Pulling two views of the same image onto the same embedding necessarily destroys
+whatever distinguishes them — the color jitter, the flip, the crop — so that information
+survives in $Y$ and is largely gone by $Z$. Keeping the projector means the loss does its
+crushing there, and $Y$ is left intact for the downstream task.
+
+The second is swapping the hinge from the standard deviation onto the variance. VICReg is
+explicit that this matters:
+
+> Using the standard deviation and not directly the variance is crucial. Indeed, if we take
+> $S(x) = \operatorname{Var}(x)$ in the hinge function, the gradient of $S$ with respect to
+> $x$ becomes close to 0 when $x$ is close to $\bar{x}$. In this case, the gradient of $v$
+> also becomes close to 0 and the embeddings collapse.
+>
+> --- @bardes2022vicreg
+
+I could not verify that claim, at least at this scale. Substituting the variance for the
+standard deviation in @eq-variance yielded 89.67 validation accuracy on CIFAR-10 — 0.23
+points above the baseline, with no sign of the collapse the paper predicts. That is one seed
+with a ResNet-18 on CIFAR-10; the paper's experiments are on ImageNet with a ResNet-50.
+
+![Validation probe accuracy per ablation. Single seed (42), so each curve is one
+observation rather than a mean over runs.](val_acc.png){#fig-val-acc}
+
+Adding the regularizers one at a time separates their roles. The variance term is what
+stands between the model and complete collapse; the covariance term is worth about twenty
+points on top of it.
+
+| $v$ | $c$ | Projector | Hinge | Outcome | Accuracy |
+|:---:|:---:|:---:|:---:|---|---:|
+| ✓ | ✓ | ✓ | std | Baseline (@fig-vicreg-full) | 89.44 |
+| ✓ | ✗ | ✓ | std | [Dimensional collapse]{.fail} — features vary, but duplicate each other (@fig-cov-collapse) | 70.34 |
+| ✗ | ✓ | ✓ | — | [Complete collapse]{.fail} | 17 |
+| ✗ | ✗ | ✓ | — | [Complete collapse]{.fail} — every input maps to one point (@fig-collapse-both) | 16.42 |
+| ✓ | ✓ | ✗ | std | No collapse; loss taken on $Y$ directly | 87.49 |
+| ✓ | ✓ | ✓ | var | No collapse, despite the paper's prediction | 89.67 |
+
+: Run summary — validation probe accuracy at epoch 300. {#tbl-ablation tbl-colwidths="[6,6,11,8,51,18]"}
+
+All six runs are a single seed (42) on one RTX 4090, so each number is one observation
+rather than a mean over runs.
